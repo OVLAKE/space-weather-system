@@ -307,8 +307,23 @@ def get_kp_forecast() -> Dict[str, Any]:
         kp_t = curr_kp
 
         forecast_list = []
+        # Fetch latest live solar wind inputs for the 20-feature model
         artifact = get_model()
+        medians = artifact.get("feature_medians", {}) if artifact else {}
+        try:
+            sw_res = get_live_solar_wind()
+            live_speed = float(sw_res.get("current_speed", medians.get("speed", 400.0)))
+            live_density = float(sw_res.get("current_density", medians.get("density", 5.0)))
+        except Exception:
+            live_speed = float(medians.get("speed", 400.0))
+            live_density = float(medians.get("density", 5.0))
 
+        live_bz_gsm = float(medians.get("bz_gsm", 0.0))
+        live_bz_south = float(max(0.0, -live_bz_gsm))
+        dynamic_pressure = float(1.6726e-6 * live_density * (live_speed ** 2))
+        electric_field_ey = float((live_speed * live_bz_south) / 1000.0)
+
+        forecast_list = []
         current_time = time_tag_t
         now_utc = pd.Timestamp.now(tz="UTC")
 
@@ -331,6 +346,14 @@ def get_kp_forecast() -> Dict[str, Any]:
                 "kp_rolling_std_3": roll_std,
                 "kp_trend": kp_trend,
                 "kp_diff_1": kp_diff_1,
+                "speed": live_speed,
+                "density": live_density,
+                "bz_gsm": live_bz_gsm,
+                "bz_south": live_bz_south,
+                "dynamic_pressure": dynamic_pressure,
+                "electric_field_ey": electric_field_ey,
+                "speed_lag_1": live_speed,
+                "bz_south_lag_1": live_bz_south,
                 "hour_sin": float(np.sin(2 * np.pi * step_hour / 24.0)),
                 "hour_cos": float(np.cos(2 * np.pi * step_hour / 24.0)),
             }
