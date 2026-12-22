@@ -448,3 +448,44 @@ def get_antigravity_core():
 
     suite = AntigravitySuite()
     return suite.run_full_diagnostics(kp=kp, speed=speed, density=density)
+
+NOAA_AURORA_URL = "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json"
+
+
+@app.get("/api/global-aurora")
+def get_global_aurora() -> Dict[str, Any]:
+    """Fetches NOAA SWPC's live global OVATION aurora probability grid (downsampled)."""
+    try:
+        response = requests.get(NOAA_AURORA_URL, timeout=15)
+        response.raise_for_status()
+        payload = response.json()
+
+        coords = payload.get("coordinates", [])
+        # Keep only active auroral points (probability >= 15) and downsample for fast rendering
+        points = [
+            {"lon": lon, "lat": lat, "prob": prob}
+            for lon, lat, prob in coords[::2]
+            if prob >= 15
+        ]
+
+        result = {
+            "observation_time": payload.get("Observation Time"),
+            "forecast_time": payload.get("Forecast Time"),
+            "point_count": len(points),
+            "points": points,
+        }
+        return _cache_set("global_aurora", result)
+
+    except Exception as exc:
+        logger.warning("Global aurora fetch failed (%s), falling back to cache.", exc)
+        cached = _cache_get("global_aurora")
+        if cached is not None:
+            return cached
+        return {
+            "observation_time": datetime.now(timezone.utc).isoformat(),
+            "forecast_time": datetime.now(timezone.utc).isoformat(),
+            "point_count": 0,
+            "points": [],
+            "data_status": "unavailable",
+            "stale_reason": "NOAA aurora grid temporarily unavailable.",
+        }
