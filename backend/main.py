@@ -9,6 +9,7 @@ import logging
 import joblib
 import os
 from antigravity_core import AntigravitySuite
+
 logger = logging.getLogger("space-weather")
 
 app = FastAPI(
@@ -34,15 +35,12 @@ async def add_no_cache_header(request, call_next):
     response.headers["Expires"] = "0"
     return response
 
+
 NOAA_KP_URL = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
 NOAA_PLASMA_URL = "https://services.swpc.noaa.gov/products/geospace/propagated-solar-wind-1-hour.json"
 
-
 # ---------------------------------------------------------------------------
 # In-memory cache: stores the last successful response for each endpoint.
-# A warning system must ALWAYS return data — if NOAA is down, we serve the
-# last known good reading with a "stale" flag so the frontend can warn the
-# operator that the data is not live.
 # ---------------------------------------------------------------------------
 _cache: Dict[str, Dict[str, Any]] = {}
 
@@ -83,11 +81,11 @@ def format_utc_timestamp(ts_str: str) -> str:
     try:
         dt = pd.to_datetime(ts_str)
         if dt.tzinfo is None:
-            dt = dt.tz_localize('UTC')
+            dt = dt.tz_localize("UTC")
         return dt.isoformat()
     except Exception:
-        if not ts_str.endswith('Z') and '+' not in ts_str:
-            return ts_str + 'Z'
+        if not ts_str.endswith("Z") and "+" not in ts_str:
+            return ts_str + "Z"
         return ts_str
 
 
@@ -120,11 +118,7 @@ def root():
 
 @app.get("/api/kp-live")
 def get_live_kp_data() -> Dict[str, Any]:
-    """Fetches real-time Kp-index data directly from NOAA SWPC.
-    
-    Always returns data: live when NOAA is reachable, or the last
-    cached reading (marked stale) when NOAA is unavailable.
-    """
+    """Fetches real-time Kp-index data directly from NOAA SWPC."""
     try:
         response = requests.get(NOAA_KP_URL, timeout=15)
         response.raise_for_status()
@@ -133,44 +127,39 @@ def get_live_kp_data() -> Dict[str, Any]:
         if not raw_data or len(raw_data) < 2:
             raise ValueError("NOAA returned insufficient data.")
 
-        # Build DataFrame — handles both list-header and dict-row formats
         header = raw_data[0]
         if isinstance(header, dict):
             df = pd.DataFrame(raw_data)
         else:
             df = pd.DataFrame(raw_data[1:], columns=header)
 
-        # Validate expected columns
         if "time_tag" not in df.columns or "Kp" not in df.columns:
             raise ValueError(f"Expected 'time_tag' and 'Kp' columns, got: {list(df.columns)}")
 
-        # Filter to rows with valid Kp values
         df["Kp_parsed"] = df["Kp"].apply(safe_float)
         df = df.dropna(subset=["Kp_parsed"])
 
         if df.empty:
             raise ValueError("No valid Kp data rows after filtering.")
 
-        # Extract the latest entry
         latest_entry = df.iloc[-1]
         time_tag = format_utc_timestamp(str(latest_entry["time_tag"]))
         kp_val = latest_entry["Kp_parsed"]
 
         risk_info = evaluate_kp_risk(kp_val)
 
-        # Prepare recent history
         recent_history = []
         for _, row in df.tail(10).iterrows():
             recent_history.append({
                 "timestamp": format_utc_timestamp(str(row["time_tag"])),
-                "kp": row["Kp_parsed"]
+                "kp": row["Kp_parsed"],
             })
 
         result = {
             "timestamp": time_tag,
             "current_kp": kp_val,
             "risk_assessment": risk_info,
-            "recent_history": recent_history
+            "recent_history": recent_history,
         }
         return _cache_set("kp", result)
 
@@ -179,24 +168,19 @@ def get_live_kp_data() -> Dict[str, Any]:
         cached = _cache_get("kp")
         if cached is not None:
             return cached
-        # No cache yet (first request ever failed) — return safe defaults
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "current_kp": 0.0,
             "risk_assessment": evaluate_kp_risk(0.0),
             "recent_history": [],
             "data_status": "unavailable",
-            "stale_reason": "NOAA data source unreachable and no cached data available yet."
+            "stale_reason": "NOAA data source unreachable and no cached data available yet.",
         }
 
 
 @app.get("/api/solar-wind-live")
 def get_live_solar_wind() -> Dict[str, Any]:
-    """Fetches real-time Solar Wind plasma data directly from NOAA SWPC.
-    
-    Always returns data: live when NOAA is reachable, or the last
-    cached reading (marked stale) when NOAA is unavailable.
-    """
+    """Fetches real-time Solar Wind plasma data directly from NOAA SWPC."""
     try:
         response = requests.get(NOAA_PLASMA_URL, timeout=15)
         response.raise_for_status()
@@ -205,19 +189,16 @@ def get_live_solar_wind() -> Dict[str, Any]:
         if not raw_data or len(raw_data) < 2:
             raise ValueError("NOAA returned insufficient data.")
 
-        # Build DataFrame — handles both list-header and dict-row formats
         header = raw_data[0]
         if isinstance(header, dict):
             df = pd.DataFrame(raw_data)
         else:
             df = pd.DataFrame(raw_data[1:], columns=header)
 
-        # Validate expected columns
         for col in ["time_tag", "speed", "density"]:
             if col not in df.columns:
                 raise ValueError(f"Missing expected column '{col}'. Got: {list(df.columns)}")
 
-        # Safely parse speed and density, then drop rows that failed
         df["speed_parsed"] = df["speed"].apply(safe_float)
         df["density_parsed"] = df["density"].apply(safe_float)
         df = df.dropna(subset=["speed_parsed", "density_parsed"])
@@ -225,7 +206,6 @@ def get_live_solar_wind() -> Dict[str, Any]:
         if df.empty:
             raise ValueError("No valid solar wind data rows after filtering.")
 
-        # Extract the latest valid entry
         latest_entry = df.iloc[-1]
         time_tag = str(latest_entry["time_tag"])
         wind_speed = latest_entry["speed_parsed"]
@@ -233,13 +213,12 @@ def get_live_solar_wind() -> Dict[str, Any]:
 
         risk_info = evaluate_wind_risk(wind_speed)
 
-        # Prepare recent history
         recent_history = []
         for _, row in df.tail(10).iterrows():
             recent_history.append({
                 "timestamp": str(row["time_tag"]),
                 "speed": row["speed_parsed"],
-                "density": row["density_parsed"]
+                "density": row["density_parsed"],
             })
 
         result = {
@@ -247,7 +226,7 @@ def get_live_solar_wind() -> Dict[str, Any]:
             "current_speed": wind_speed,
             "current_density": wind_density,
             "risk_assessment": risk_info,
-            "recent_history": recent_history
+            "recent_history": recent_history,
         }
         return _cache_set("solar_wind", result)
 
@@ -256,7 +235,6 @@ def get_live_solar_wind() -> Dict[str, Any]:
         cached = _cache_get("solar_wind")
         if cached is not None:
             return cached
-        # No cache yet — return safe defaults
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "current_speed": 0.0,
@@ -264,7 +242,7 @@ def get_live_solar_wind() -> Dict[str, Any]:
             "risk_assessment": evaluate_wind_risk(0.0),
             "recent_history": [],
             "data_status": "unavailable",
-            "stale_reason": "NOAA data source unreachable and no cached data available yet."
+            "stale_reason": "NOAA data source unreachable and no cached data available yet.",
         }
 
 
@@ -272,6 +250,7 @@ def get_live_solar_wind() -> Dict[str, Any]:
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "model", "kp_forecast_model.joblib")
 _model_artifact = None
+
 
 def get_model():
     global _model_artifact
@@ -285,13 +264,10 @@ def get_model():
             logger.warning("Model file not found at %s. Predictions will use fallback.", MODEL_PATH)
     return _model_artifact
 
+
 @app.get("/api/kp-forecast")
 def get_kp_forecast() -> Dict[str, Any]:
-    """Forecasts the next 3-hour Kp index using the trained Random Forest model.
-    
-    Always returns data: live forecast when NOAA is reachable and model is trained,
-    or the last cached forecast (marked stale) when NOAA is unavailable.
-    """
+    """Forecasts the next 3-hour Kp index steps using the trained ML model."""
     try:
         response = requests.get(NOAA_KP_URL, timeout=15)
         response.raise_for_status()
@@ -300,83 +276,65 @@ def get_kp_forecast() -> Dict[str, Any]:
         if not raw_data or len(raw_data) < 2:
             raise ValueError("NOAA returned insufficient data.")
 
-        # Build DataFrame
         header = raw_data[0]
         if isinstance(header, dict):
             df = pd.DataFrame(raw_data)
         else:
             df = pd.DataFrame(raw_data[1:], columns=header)
 
-        # Validate columns
         if "time_tag" not in df.columns or "Kp" not in df.columns:
             raise ValueError(f"Expected 'time_tag' and 'Kp' columns, got: {list(df.columns)}")
 
-        # Filter valid Kp
         df["Kp_parsed"] = df["Kp"].apply(safe_float)
         df = df.dropna(subset=["Kp_parsed"])
 
-        if len(df) < 4:
-            raise ValueError("Insufficient data history (need at least 4 readings) to construct lag features.")
-
-        # Sort and take latest 4
         df = df.sort_values("time_tag").reset_index(drop=True)
-        latest_4 = df.tail(4).reset_index(drop=True)
-        
-        kp_t = latest_4.loc[3, "Kp_parsed"]
-        kp_t_1 = latest_4.loc[2, "Kp_parsed"]
-        kp_t_2 = latest_4.loc[1, "Kp_parsed"]
-        kp_t_3 = latest_4.loc[0, "Kp_parsed"]
-        
-        kp_rolling_mean_3 = (kp_t + kp_t_1 + kp_t_2) / 3.0
-        kp_rolling_max_3 = max(kp_t, kp_t_1, kp_t_2)
-        kp_trend = kp_t - kp_t_2
-        
-        time_tag_t = pd.to_datetime(latest_4.loc[3, "time_tag"])
+        latest_5 = df.tail(5).reset_index(drop=True)
+
+        if len(latest_5) < 5:
+            raise ValueError("Insufficient data history (need at least 5 readings) to construct lag features.")
+
+        curr_kp = latest_5.loc[4, "Kp_parsed"]
+        curr_kp_1 = latest_5.loc[3, "Kp_parsed"]
+        curr_kp_2 = latest_5.loc[2, "Kp_parsed"]
+        curr_kp_3 = latest_5.loc[1, "Kp_parsed"]
+        curr_kp_4 = latest_5.loc[0, "Kp_parsed"]
+
+        time_tag_t = pd.to_datetime(latest_5.loc[4, "time_tag"])
         if time_tag_t.tzinfo is None:
-            time_tag_t = time_tag_t.tz_localize('UTC')
-        hour = time_tag_t.hour
-        
-        features = {
-            "kp_lag_1": kp_t,
-            "kp_lag_2": kp_t_1,
-            "kp_lag_3": kp_t_2,
-            "kp_lag_4": kp_t_3,
-            "kp_rolling_mean_3": kp_rolling_mean_3,
-            "kp_rolling_max_3": kp_rolling_max_3,
-            "kp_trend": kp_trend,
-            "hour": hour
-        }
-        
-        # Prepare recursive forecasts (3 steps: 3h, 6h, 9h)
+            time_tag_t = time_tag_t.tz_localize("UTC")
+
+        kp_t = curr_kp
+
         forecast_list = []
         artifact = get_model()
-        
+
         current_time = time_tag_t
-        curr_kp = kp_t
-        curr_kp_1 = kp_t_1
-        curr_kp_2 = kp_t_2
-        curr_kp_3 = kp_t_3
-        
-        now_utc = pd.Timestamp.now(tz='UTC')
-        
-        # Fast-forward the recursive predictions until we have 3 future predictions
+        now_utc = pd.Timestamp.now(tz="UTC")
+
         while len(forecast_list) < 3:
             roll_mean = (curr_kp + curr_kp_1 + curr_kp_2) / 3.0
             roll_max = max(curr_kp, curr_kp_1, curr_kp_2)
-            trend = curr_kp - curr_kp_1
+            roll_std = float(np.std([curr_kp, curr_kp_1, curr_kp_2], ddof=1))
+            kp_trend = curr_kp - curr_kp_2
+            kp_diff_1 = curr_kp - curr_kp_1
             step_hour = current_time.hour
-            
+
             features = {
-                "kp_lag_1": curr_kp,
-                "kp_lag_2": curr_kp_1,
-                "kp_lag_3": curr_kp_2,
-                "kp_lag_4": curr_kp_3,
+                "kp_current": curr_kp,
+                "kp_lag_1": curr_kp_1,
+                "kp_lag_2": curr_kp_2,
+                "kp_lag_3": curr_kp_3,
+                "kp_lag_4": curr_kp_4,
                 "kp_rolling_mean_3": roll_mean,
                 "kp_rolling_max_3": roll_max,
-                "kp_trend": trend,
-                "hour": step_hour
+                "kp_rolling_std_3": roll_std,
+                "kp_trend": kp_trend,
+                "kp_diff_1": kp_diff_1,
+                "hour_sin": float(np.sin(2 * np.pi * step_hour / 24.0)),
+                "hour_cos": float(np.cos(2 * np.pi * step_hour / 24.0)),
             }
-            
+
             if artifact is not None:
                 model = artifact["model"]
                 feature_cols = artifact["feature_columns"]
@@ -384,23 +342,22 @@ def get_kp_forecast() -> Dict[str, Any]:
                 pred_val = float(model.predict(X_pred)[0])
             else:
                 pred_val = curr_kp
-                
+
             pred_val = max(0.0, min(9.0, round(pred_val, 2)))
-            
-            # Step time forward by 3 hours
+
             current_time = current_time + pd.Timedelta(hours=3)
-            
+
             risk = evaluate_kp_risk(pred_val)
             is_past = current_time < now_utc - pd.Timedelta(minutes=15)
-            
+
             forecast_list.append({
                 "forecast_time": current_time.isoformat(),
                 "forecasted_kp": pred_val,
                 "risk_assessment": risk,
-                "is_past": is_past
+                "is_past": is_past,
             })
-            
-            # Recursive update
+
+            curr_kp_4 = curr_kp_3
             curr_kp_3 = curr_kp_2
             curr_kp_2 = curr_kp_1
             curr_kp_1 = curr_kp
@@ -411,7 +368,7 @@ def get_kp_forecast() -> Dict[str, Any]:
                 "model_name": artifact.get("model_name", "Ridge(alpha=5.0)"),
                 "training_samples": artifact.get("training_samples"),
                 "test_rmse": artifact.get("test_rmse"),
-                "test_r2": artifact.get("test_r2")
+                "test_r2": artifact.get("test_r2"),
             }
         else:
             model_info = {"warning": "Model not found; using persistence fallback"}
@@ -420,7 +377,7 @@ def get_kp_forecast() -> Dict[str, Any]:
             "observation_time": time_tag_t.isoformat(),
             "current_kp": kp_t,
             "forecasts": forecast_list,
-            "model_info": model_info
+            "model_info": model_info,
         }
         return _cache_set("kp_forecast", result)
 
@@ -429,7 +386,6 @@ def get_kp_forecast() -> Dict[str, Any]:
         cached = _cache_get("kp_forecast")
         if cached is not None:
             return cached
-        # No cache yet — return safe defaults
         now = datetime.now(timezone.utc)
         return {
             "observation_time": now.isoformat(),
@@ -438,25 +394,26 @@ def get_kp_forecast() -> Dict[str, Any]:
                 {
                     "forecast_time": (now + pd.Timedelta(hours=3 * i)).isoformat(),
                     "forecasted_kp": 0.0,
-                    "risk_assessment": evaluate_kp_risk(0.0)
-                } for i in range(1, 4)
+                    "risk_assessment": evaluate_kp_risk(0.0),
+                }
+                for i in range(1, 4)
             ],
             "model_info": {"error": "NOAA unreachable and model/cache unavailable"},
             "data_status": "unavailable",
-            "stale_reason": "NOAA data source unreachable and no cached data available yet."
+            "stale_reason": "NOAA data source unreachable and no cached data available yet.",
         }
+
 
 @app.get("/api/antigravity-core")
 def get_antigravity_core():
     """
-    Instantiates the AntigravitySuite, fetches the latest live global inputs, 
-    and returns the massive simulated physics payload (NavIC, Grid, Aditya-L1, Orbits).
+    Instantiates the AntigravitySuite, fetches the latest live global inputs,
+    and returns the simulated physics payload (NavIC, Grid, Aditya-L1, Orbits).
     """
     try:
-        # Fetch live inputs (this relies on the cache if endpoints already ran, or hits the source directly)
         kp_res = get_live_kp_data()
         kp = float(kp_res.get("current_kp", 0.0))
-        
+
         sw_res = get_live_solar_wind()
         speed = float(sw_res.get("current_speed", 400.0))
         density = float(sw_res.get("current_density", 5.0))
@@ -465,6 +422,6 @@ def get_antigravity_core():
         kp = 0.0
         speed = 400.0
         density = 5.0
-        
+
     suite = AntigravitySuite()
     return suite.run_full_diagnostics(kp=kp, speed=speed, density=density)
