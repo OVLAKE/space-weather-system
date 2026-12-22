@@ -12,9 +12,10 @@ import {
   Sun,
   Zap,
 } from 'lucide-react';
-import AuroraGlobe from './components/AuroraGlobe';
+import AuroraGlobe from './components/auroraglobe';
 import { fetchGlobalAuroraData, type AuroraPoint } from './services/api';
 import './App.css';
+import UnifiedKpChart from './components/UnifiedKpChart';
 
 interface RiskAssessment {
   level: string;
@@ -224,45 +225,6 @@ function App() {
     : core?.subsystems.advanced_predictive_core.predictions.imf_bz_nt ?? 0;
   const displayBzOrientation =
     displayBz < 0 ? 'Southward (Geoeffective)' : 'Northward (Quiet)';
-
-  const renderKpChart = (history: KpHistoryItem[]) => {
-    if (!history || history.length === 0) return <div className="text-center font-mono">No data</div>;
-    const width = 300;
-    const height = 80;
-    const padding = 10;
-
-    const chartData = scenarioActive
-      ? history.map((h, i) => ({
-          ...h,
-          kp:
-            i === history.length - 1
-              ? simKp
-              : Math.max(0, Math.min(9, h.kp + (simKp - h.kp) * ((i + 1) / history.length))),
-        }))
-      : history;
-
-    const points = chartData.map((item, i) => {
-      const x = padding + (i * (width - 2 * padding)) / (chartData.length - 1);
-      const y = height - padding - (item.kp * (height - 2 * padding)) / 9;
-      return { x, y, kp: item.kp, time: new Date(item.timestamp).toLocaleTimeString() };
-    });
-
-    const polylinePoints = points.map((p) => `${p.x},${p.y}`).join(' ');
-
-    return (
-      <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg">
-        <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="var(--border)" strokeWidth="0.5" />
-        <line x1={padding} y1={height - padding - (4 * (height - 2 * padding)) / 9} x2={width - padding} y2={height - padding - (4 * (height - 2 * padding)) / 9} stroke="rgba(245, 158, 11, 0.3)" strokeDasharray="3" />
-        <line x1={padding} y1={height - padding - (7 * (height - 2 * padding)) / 9} x2={width - padding} y2={height - padding - (7 * (height - 2 * padding)) / 9} stroke="rgba(239, 68, 68, 0.3)" strokeDasharray="3" />
-        <polyline points={polylinePoints} className="chart-line" />
-        {points.map((p, idx) => (
-          <circle key={idx} cx={p.x} cy={p.y} r="3" className="chart-dot">
-            <title>Time: {p.time}&#010;Kp: {p.kp.toFixed(2)}</title>
-          </circle>
-        ))}
-      </svg>
-    );
-  };
 
   const renderSpeedChart = (history: SolarWindHistoryItem[]) => {
     if (!history || history.length === 0) return <div className="text-center font-mono">No data</div>;
@@ -485,11 +447,21 @@ function App() {
             </div>
           </div>
           <div className="chart-box">
-            <span className="chart-title">Last 10 Measurements (Kp)</span>
-            <div className="chart-wrapper">
-              {kp ? renderKpChart(kp.recent_history) : <span className="spinner"></span>}
-            </div>
-          </div>
+  <span className="chart-title">Observed (10) + ML Forecast (+9h)</span>
+  <div className="chart-wrapper">
+    {kp ? (
+      <UnifiedKpChart
+        history={kp.recent_history}
+        forecasts={forecast?.forecasts ?? []}
+        scenarioActive={scenarioActive}
+        simKp={simKp}
+        simBz={simBz}
+      />
+    ) : (
+      <span className="spinner"></span>
+    )}
+  </div>
+</div>
         </section>
 
         {/* Card 2: Solar Wind Plasma */}
